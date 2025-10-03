@@ -1,4 +1,4 @@
-import axios from 'axios';
+const axios = require('axios');
 
 exports.handler = async (event, context) => {
   // Enable CORS
@@ -42,7 +42,10 @@ exports.handler = async (event, context) => {
     const response = await axios.get(url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
       },
+      timeout: 30000, // 30 second timeout
     });
 
     return {
@@ -54,19 +57,21 @@ exports.handler = async (event, context) => {
       body: response.data,
     };
   } catch (error) {
-    console.error('Error fetching conversation:', error);
+    console.error('Error fetching conversation:', error.message);
 
     let statusCode = 500;
     let errorMessage = 'Failed to fetch conversation';
 
-    if (axios.isAxiosError(error)) {
-      statusCode = error.response?.status || 500;
+    if (error.response) {
+      statusCode = error.response.status;
       
       if (statusCode === 404) {
         errorMessage = 'Conversation not found';
       } else if (statusCode === 403) {
         errorMessage = 'Access denied';
       }
+    } else if (error.code === 'ECONNABORTED') {
+      errorMessage = 'Request timeout';
     }
 
     return {
