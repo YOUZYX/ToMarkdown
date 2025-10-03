@@ -48,6 +48,8 @@ exports.handler = async (event, context) => {
       timeout: 30000, // 30 second timeout
     });
 
+    console.log('Successfully fetched conversation page, length:', response.data.length);
+
     return {
       statusCode: 200,
       headers: {

@@ -67,45 +67,109 @@ export async function fetchChatGPTConversation(shareLink: string): Promise<Conve
     const nextDataMatch = html.match(/<script id="__NEXT_DATA__" type="application\/json">(.*?)<\/script>/s);
     
     if (!nextDataMatch) {
+      // Try alternative pattern
+      const altMatch = html.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)<\/script>/s);
+      if (!altMatch) {
+        throw new Error('Could not find conversation data in the page. The link might be invalid or the page structure has changed.');
+      }
       throw new Error('Could not find conversation data in the page. The link might be invalid or the page structure has changed.');
     }
 
-    const nextData = JSON.parse(nextDataMatch[1]);
+    let nextData;
+    try {
+      nextData = JSON.parse(nextDataMatch[1]);
+    } catch (parseError) {
+      throw new Error('Failed to parse conversation data. The page structure might have changed.');
+    }
     
-    // Navigate through the Next.js data structure to find the conversation
-    const serverData = nextData?.props?.pageProps?.serverResponse?.data;
+    // Try multiple possible data paths (ChatGPT's structure varies)
+    let serverData = nextData?.props?.pageProps?.serverResponse?.data;
+    
+    // Alternative path
+    if (!serverData) {
+      serverData = nextData?.props?.pageProps?.sharedConversationData;
+    }
+    
+    // Another alternative
+    if (!serverData) {
+      serverData = nextData?.props?.pageProps?.data;
+    }
     
     if (!serverData) {
-      throw new Error('Could not parse conversation data. The share link might be invalid.');
+      throw new Error('Could not locate conversation data. The share link might be invalid or ChatGPT updated their page structure.');
     }
 
     const title = serverData.title || 'ChatGPT Conversation';
-    const mapping = serverData.linear_conversation || [];
+    
+    // Try different message structure paths
+    let messagesList = serverData.linear_conversation || 
+                      serverData.mapping || 
+                      serverData.messages ||
+                      [];
 
     // Extract messages from the conversation mapping
     const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
 
-    for (const item of mapping) {
-      const message = item.message;
-      
-      if (message && message.content && message.content.parts) {
-        const role = message.author.role;
+    // Handle linear_conversation format
+    if (Array.isArray(messagesList)) {
+      for (const item of messagesList) {
+        const message = item.message || item;
         
-        if (role === 'user' || role === 'assistant') {
-          const content = message.content.parts.join('\n');
+        if (message && message.content) {
+          const role = message.author?.role || message.role;
           
-          if (content.trim()) {
-            messages.push({
-              role: role as 'user' | 'assistant',
-              content: content.trim(),
-            });
+          if (role === 'user' || role === 'assistant') {
+            let content = '';
+            
+            // Handle different content formats
+            if (message.content.parts && Array.isArray(message.content.parts)) {
+              content = message.content.parts.join('\n');
+            } else if (typeof message.content === 'string') {
+              content = message.content;
+            } else if (message.content.content_type === 'text' && message.content.text) {
+              content = message.content.text;
+            }
+            
+            if (content.trim()) {
+              messages.push({
+                role: role as 'user' | 'assistant',
+                content: content.trim(),
+              });
+            }
+          }
+        }
+      }
+    } else if (typeof messagesList === 'object') {
+      // Handle mapping object format
+      for (const key in messagesList) {
+        const item = messagesList[key];
+        const message = item.message;
+        
+        if (message && message.content) {
+          const role = message.author?.role;
+          
+          if (role === 'user' || role === 'assistant') {
+            let content = '';
+            
+            if (message.content.parts && Array.isArray(message.content.parts)) {
+              content = message.content.parts.join('\n');
+            } else if (typeof message.content === 'string') {
+              content = message.content;
+            }
+            
+            if (content.trim()) {
+              messages.push({
+                role: role as 'user' | 'assistant',
+                content: content.trim(),
+              });
+            }
           }
         }
       }
     }
 
     if (messages.length === 0) {
-      throw new Error('No messages found in the conversation');
+      throw new Error('No messages found in the conversation. The conversation might be empty or the format is not supported.');
     }
 
     return {
